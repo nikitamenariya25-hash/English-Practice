@@ -1,0 +1,7 @@
+{
+  "name": "English Practice Assistant",
+  "description": "An interactive AI assistant to help you improve your English skills in listening, speaking, writing, vocabulary, grammar, reading, and test-taking.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
