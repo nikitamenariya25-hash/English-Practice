@@ -1,61 +1,78 @@
 import React, { useState, useEffect } from 'react';
-import { generateTrialTest, evaluateWritingForTest } from '../services/geminiService';
-import { TrialTest, TestQuestionType, TestRecord } from '../types';
+import { generateDailyTest, generateWeeklyTest, generateMonthlyTest, evaluateWritingForTest } from '../services/geminiService';
+import { TrialTest, TestQuestionType, TestRecord, User, TestQuestion } from '../types';
 import Loader from './Loader';
+import Celebration from './Celebration';
 
 interface TestActivityProps {
   onComplete: () => void;
   addScore: (points: number) => void;
+  user: User;
+  testType: 'daily' | 'weekly' | 'monthly';
 }
 
-const TEST_TIMESTAMP_KEY = 'english_practice_test_timestamp';
 const TEST_RECORDS_KEY = 'english_practice_test_records';
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const USER_TEST_TIMESTAMP_KEY_PREFIX = 'english_practice_test_timestamp_';
 
-const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => {
-    const [testState, setTestState] = useState<'checking' | 'loading' | 'taken' | 'error' | 'ongoing' | 'evaluating' | 'finished' | 'collecting_name'>('checking');
+const TEST_CONFIG = {
+    daily: {
+        title: "Daily Test",
+        fetcher: generateDailyTest,
+        cooldown: 24 * 60 * 60 * 1000, // 1 day
+    },
+    weekly: {
+        title: "Weekly Test",
+        fetcher: generateWeeklyTest,
+        cooldown: 7 * 24 * 60 * 60 * 1000, // 7 days
+    },
+    monthly: {
+        title: "Monthly Test",
+        fetcher: generateMonthlyTest,
+        cooldown: 30 * 24 * 60 * 60 * 1000, // 30 days
+    }
+}
+
+const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore, user, testType }) => {
+    const [testState, setTestState] = useState<'checking' | 'loading' | 'taken' | 'error' | 'ongoing' | 'evaluating' | 'finished'>('checking');
     const [testData, setTestData] = useState<TrialTest | null>(null);
     const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
     const [userAnswers, setUserAnswers] = useState<Record<number, string>>({});
-    const [userName, setUserName] = useState('');
+    const [writingFeedback, setWritingFeedback] = useState<Record<number, string>>({});
     const [timeLeft, setTimeLeft] = useState<string>('');
     const [finalScore, setFinalScore] = useState(0);
     const [totalPoints, setTotalPoints] = useState(0);
-    const [feedback, setFeedback] = useState('');
+    const [showCelebration, setShowCelebration] = useState(false);
 
     useEffect(() => {
-        const lastTaken = localStorage.getItem(TEST_TIMESTAMP_KEY);
+        const config = TEST_CONFIG[testType];
+        const userTestTimestampKey = `${USER_TEST_TIMESTAMP_KEY_PREFIX}${testType}_${user.id}`;
+        const lastTaken = localStorage.getItem(userTestTimestampKey);
+
         if (lastTaken) {
             const timeSince = Date.now() - parseInt(lastTaken, 10);
-            if (timeSince < ONE_DAY_MS) {
-                const remaining = ONE_DAY_MS - timeSince;
-                const hours = Math.floor(remaining / (1000 * 60 * 60));
+            if (timeSince < config.cooldown) {
+                const remaining = config.cooldown - timeSince;
+                const days = Math.floor(remaining / (1000 * 60 * 60 * 24));
+                const hours = Math.floor((remaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
                 const minutes = Math.floor((remaining % (1000 * 60 * 60)) / (1000 * 60));
-                setTimeLeft(`${hours}h ${minutes}m`);
+                setTimeLeft(days > 0 ? `${days}d ${hours}h` : `${hours}h ${minutes}m`);
                 setTestState('taken');
                 return;
             }
         }
-        setTestState('collecting_name');
-    }, []);
-
-    const handleNameSubmit = () => {
-        if (!userName.trim()) {
-            alert("Please enter your name.");
-            return;
-        }
+        
         setTestState('loading');
-        generateTrialTest()
+        config.fetcher()
             .then(data => {
                 setTestData(data);
                 setTotalPoints(data.questions.reduce((sum, q) => sum + q.points, 0));
                 setTestState('ongoing');
             })
             .catch(err => {
-                console.error("Failed to generate test", err);
+                console.error(`Failed to generate ${testType} test`, err);
                 setTestState('error');
             });
-    };
+    }, [user.id, testType]);
 
     const handleAnswer = (answer: string) => {
         setUserAnswers(prev => ({ ...prev, [currentQuestionIndex]: answer }));
@@ -67,12 +84,20 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
         }
     };
     
+    const handleBack = () => {
+        if (currentQuestionIndex > 0) {
+            setCurrentQuestionIndex(prev => prev - 1);
+        }
+    };
+    
     const handleSubmit = async () => {
         if (!testData) return;
         setTestState('evaluating');
         
         let score = 0;
         let weakAreas = new Set<string>();
+        const writingFeedbackMap: Record<number, string> = {};
+        const calculatedTotalPoints = testData.questions.reduce((sum, q) => sum + q.points, 0);
 
         for (let i = 0; i < testData.questions.length; i++) {
             const question = testData.questions[i];
@@ -82,6 +107,7 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
                 try {
                     const writingResult = await evaluateWritingForTest(question.question, userAnswer);
                     score += writingResult.score;
+                    writingFeedbackMap[i] = writingResult.feedback;
                     if (writingResult.score <= (question.points / 2)) weakAreas.add(question.type);
                 } catch (e) {
                     console.error("Error evaluating writing", e);
@@ -96,18 +122,28 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
             }
         }
         
-        const feedbackMessage = `You scored ${score}/${totalPoints} points 🎯. Keep practicing! 💡`;
-        
         setFinalScore(score);
+        setWritingFeedback(writingFeedbackMap);
         addScore(score);
-        setFeedback(feedbackMessage);
         
+        if (score > 0 && score === calculatedTotalPoints) {
+            setShowCelebration(true);
+        }
+
+        const passingThreshold = 0.6; // 60% to pass
+        const status = (score / calculatedTotalPoints) >= passingThreshold ? 'Pass' : 'Needs Improvement';
+
         const record: TestRecord = {
-            userName: userName,
+            id: new Date().toISOString() + user.id, // Unique ID
+            userId: user.id,
+            userName: user.name,
+            userEmail: user.email,
+            testTitle: testData.title,
             score: score,
-            totalPoints: totalPoints,
+            totalPoints: calculatedTotalPoints,
             date: new Date().toISOString(),
             weakAreas: [...weakAreas],
+            status: status,
         };
 
         const existingRecordsRaw = localStorage.getItem(TEST_RECORDS_KEY);
@@ -116,42 +152,50 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
         localStorage.setItem(TEST_RECORDS_KEY, JSON.stringify(existingRecords));
         
         setTestState('finished');
-        localStorage.setItem(TEST_TIMESTAMP_KEY, Date.now().toString());
+        const userTestTimestampKey = `${USER_TEST_TIMESTAMP_KEY_PREFIX}${testType}_${user.id}`;
+        localStorage.setItem(userTestTimestampKey, Date.now().toString());
     };
     
+    const renderQuestionResult = (q: TestQuestion, index: number) => {
+        const userAnswer = userAnswers[index];
+        const isCorrect = q.correctAnswer ? userAnswer?.toLowerCase() === q.correctAnswer.toLowerCase() : false;
+
+        return (
+            <div key={index} className={`p-4 rounded-lg border-2 ${isCorrect ? 'border-green-300 bg-green-50' : 'border-red-300 bg-red-50'}`}>
+                <p className="font-semibold">{index + 1}. {q.question} ({q.points} pts)</p>
+                {q.type === TestQuestionType.Writing ? (
+                    <>
+                        <p className="mt-2 text-sm text-gray-600">Your Answer: <em className="text-gray-800">"{userAnswer}"</em></p>
+                        <div className="mt-2 p-2 bg-yellow-100 rounded text-sm">
+                            <strong>Feedback:</strong> {writingFeedback[index]}
+                        </div>
+                    </>
+                ) : (
+                     <>
+                        <p className={`mt-2 text-sm ${isCorrect ? 'text-green-700' : 'text-red-700'}`}>
+                            Your Answer: {userAnswer || "No answer"} {isCorrect ? '✅' : '❌'}
+                        </p>
+                        {!isCorrect && <p className="mt-1 text-sm text-gray-700">Correct Answer: {q.correctAnswer}</p>}
+                        {q.explanation && <p className="mt-1 text-xs text-gray-600">💡 {q.explanation}</p>}
+                    </>
+                )}
+            </div>
+        )
+    }
+
     if (testState === 'checking' || testState === 'loading') {
-        return <Loader text="Preparing your 1-Day Trial Test..." />;
+        return <Loader text={`Preparing your ${TEST_CONFIG[testType].title}...`} />;
     }
     
     if (testState === 'evaluating') {
         return <Loader text="Evaluating your answers..." />;
     }
 
-    if (testState === 'collecting_name') {
-        return (
-             <div className="p-6 bg-white rounded-xl shadow-lg w-full max-w-lg mx-auto text-center animate-fade-in">
-                 <h2 className="text-2xl font-bold text-gray-800 mb-4">Ready for the Test?</h2>
-                 <p className="text-gray-600 mb-6">Please enter your name to start the test. This will be used to track your progress.</p>
-                 <input
-                    type="text"
-                    value={userName}
-                    onChange={(e) => setUserName(e.target.value)}
-                    placeholder="Enter your name"
-                    className="w-full p-3 border border-gray-300 rounded-lg mb-6 focus:ring-2 focus:ring-pink-500"
-                    onKeyDown={(e) => e.key === 'Enter' && handleNameSubmit()}
-                 />
-                 <button onClick={handleNameSubmit} className="w-full bg-pink-500 hover:bg-pink-600 text-white font-bold py-3 px-4 rounded-lg transition">
-                    Start Test
-                 </button>
-             </div>
-        );
-    }
-
     if (testState === 'taken') {
         return (
             <div className="p-6 bg-white rounded-xl shadow-lg w-full max-w-2xl mx-auto text-center animate-fade-in">
-                <h2 className="text-2xl font-bold text-gray-800 mb-4">Trial Test Completed! 🎉</h2>
-                <p className="text-gray-600">You've completed your trial for today. Come back in <strong>{timeLeft}</strong> for a new test!</p>
+                <h2 className="text-2xl font-bold text-gray-800 mb-4">{TEST_CONFIG[testType].title} Completed! 🎉</h2>
+                <p className="text-gray-600">You've completed your {testType} test. Come back in <strong>{timeLeft}</strong> for a new one!</p>
                 <button onClick={onComplete} className="mt-8 bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg transition">
                     Back to Menu
                 </button>
@@ -173,13 +217,18 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
 
     if (testState === 'finished') {
          return (
-            <div className="p-6 bg-white rounded-xl shadow-lg w-full max-w-2xl mx-auto text-center animate-fade-in">
-                <h2 className="text-2xl font-bold text-gray-800 mb-4">Test Results! 📊</h2>
-                <div className="p-8 bg-pink-100 rounded-lg border-2 border-pink-300">
-                    <h3 className="text-4xl font-bold text-pink-800 mb-4">{finalScore} / {totalPoints}</h3>
-                    <p className="text-pink-700 text-lg">{feedback}</p>
+            <div className="p-6 bg-white rounded-xl shadow-lg w-full max-w-3xl mx-auto animate-fade-in">
+                {showCelebration && <Celebration onComplete={() => setShowCelebration(false)} />}
+                <div className="text-center mb-6">
+                    <h2 className="text-2xl font-bold text-gray-800">Test Results! 📊</h2>
+                    <div className="mt-4 inline-block p-4 bg-pink-100 rounded-lg border-2 border-pink-300">
+                        <h3 className="text-4xl font-bold text-pink-800">{finalScore} / {totalPoints}</h3>
+                    </div>
                 </div>
-                <button onClick={onComplete} className="mt-8 bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg transition">
+                <div className="space-y-4">
+                    {testData?.questions.map(renderQuestionResult)}
+                </div>
+                <button onClick={onComplete} className="mt-8 mx-auto block bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-6 rounded-lg transition">
                     Back to Menu
                 </button>
             </div>
@@ -191,7 +240,10 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
 
     return (
         <div className="p-6 bg-white rounded-xl shadow-lg w-full max-w-2xl mx-auto animate-fade-in">
-            <h2 className="text-2xl font-bold text-gray-800 mb-2">{testData?.title}</h2>
+            <div className="flex justify-between items-baseline">
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">{testData?.title}</h2>
+                <button onClick={onComplete} className="text-sm text-gray-500 hover:underline">Exit Test</button>
+            </div>
             <p className="text-gray-500 mb-4">Question {currentQuestionIndex + 1} of {testData?.questions.length}</p>
             <div className="w-full bg-gray-200 rounded-full h-2.5 mb-6">
                 <div className="bg-pink-500 h-2.5 rounded-full" style={{ width: `${((currentQuestionIndex + 1) / (testData?.questions.length ?? 1)) * 100}%` }}></div>
@@ -215,8 +267,8 @@ const TestActivity: React.FC<TestActivityProps> = ({ onComplete, addScore }) => 
             </div>
 
             <div className="mt-8 flex justify-between items-center">
-                <button onClick={onComplete} className="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg transition">
-                  Back to Menu
+                <button onClick={handleBack} disabled={currentQuestionIndex === 0} className="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg transition disabled:bg-gray-300">
+                  ← Back
                 </button>
                 {currentQuestionIndex < (testData?.questions.length ?? 0) - 1 ? (
                     <button onClick={handleNext} disabled={!userAnswers[currentQuestionIndex]} className="bg-pink-500 hover:bg-pink-600 text-white font-bold py-2 px-4 rounded-lg transition disabled:bg-gray-400">

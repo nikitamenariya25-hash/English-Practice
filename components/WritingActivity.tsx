@@ -1,6 +1,8 @@
 
+
 import React, { useState, useEffect, useCallback } from 'react';
-import { generateWritingPrompts, evaluateWriting } from '../services/geminiService';
+import { generateWritingExercise, evaluateWriting, evaluateTranslation } from '../services/geminiService';
+import { WritingExercise } from '../types';
 import Loader from './Loader';
 
 interface WritingActivityProps {
@@ -9,42 +11,48 @@ interface WritingActivityProps {
 }
 
 const WritingActivity: React.FC<WritingActivityProps> = ({ onComplete, addScore }) => {
-  const [prompts, setPrompts] = useState<string[]>([]);
+  const [exercise, setExercise] = useState<WritingExercise | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [userText, setUserText] = useState('');
   const [feedback, setFeedback] = useState<string>('');
 
-  const fetchPrompts = useCallback(async () => {
+  const fetchExercise = useCallback(async () => {
     setIsLoading(true);
     setIsEvaluating(false);
     setUserText('');
     setFeedback('');
+    setExercise(null);
     try {
-      const newPrompts = await generateWritingPrompts();
-      setPrompts(newPrompts);
+      const newExercise = await generateWritingExercise();
+      setExercise(newExercise);
     } catch (error) {
-      console.error("Error fetching writing prompts:", error);
-      setFeedback("Sorry, I couldn't create prompts. Please try again. 😢");
+      console.error("Error fetching writing exercise:", error);
+      setFeedback("Sorry, I couldn't create an exercise. Please try again. 😢");
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchPrompts();
+    fetchExercise();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSubmit = async () => {
-    if (!userText.trim()) {
+    if (!userText.trim() || !exercise) {
       setFeedback("Please write something first! ✍️");
       return;
     }
     setIsEvaluating(true);
     setFeedback('');
     try {
-      const result = await evaluateWriting(prompts, userText);
+      let result = '';
+      if (exercise.type === 'prompts') {
+        result = await evaluateWriting(exercise.prompts, userText);
+      } else {
+        result = await evaluateTranslation(exercise.paragraph_hi, userText);
+      }
       setFeedback(result);
       addScore(1); // Give a point for effort
     } catch (err) {
@@ -55,6 +63,29 @@ const WritingActivity: React.FC<WritingActivityProps> = ({ onComplete, addScore 
     }
   };
 
+  const renderExercise = () => {
+    if (!exercise) return null;
+
+    if (exercise.type === 'prompts') {
+      return (
+        <div className="bg-green-50 p-4 rounded-lg mb-6">
+          <h3 className="font-semibold text-green-800">Your prompts:</h3>
+          <ul className="list-decimal list-inside mt-2 text-green-700 space-y-1">
+            {exercise.prompts.map((p, i) => <li key={i}>{p}</li>)}
+          </ul>
+        </div>
+      );
+    } else {
+      return (
+        <div className="bg-green-50 p-4 rounded-lg mb-6">
+          <h3 className="font-semibold text-green-800">Translate the following paragraph into English:</h3>
+          <p className="mt-2 text-green-900 bg-green-100 p-3 rounded-md">{exercise.paragraph_hi}</p>
+        </div>
+      );
+    }
+  };
+
+
   if (isLoading) {
     return <Loader text="Preparing writing prompts..." />;
   }
@@ -63,18 +94,13 @@ const WritingActivity: React.FC<WritingActivityProps> = ({ onComplete, addScore 
     <div className="p-6 bg-white rounded-xl shadow-lg w-full max-w-2xl mx-auto animate-fade-in">
       <h2 className="text-2xl font-bold text-gray-800 mb-4">Writing Practice ✍️</h2>
       
-      <div className="bg-green-50 p-4 rounded-lg mb-6">
-        <h3 className="font-semibold text-green-800">Your prompts:</h3>
-        <ul className="list-decimal list-inside mt-2 text-green-700 space-y-1">
-          {prompts.map((p, i) => <li key={i}>{p}</li>)}
-        </ul>
-      </div>
+      {renderExercise()}
 
       <div>
         <textarea
           value={userText}
           onChange={(e) => setUserText(e.target.value)}
-          placeholder="Write your sentences here..."
+          placeholder="Write your answer here..."
           className="w-full h-40 p-3 mt-2 bg-gray-100 rounded-lg border border-gray-300 focus:ring-2 focus:ring-green-500 focus:outline-none"
           disabled={isEvaluating}
         />
@@ -99,8 +125,8 @@ const WritingActivity: React.FC<WritingActivityProps> = ({ onComplete, addScore 
         <button onClick={onComplete} className="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg transition">
           Back to Menu
         </button>
-        <button onClick={fetchPrompts} className="bg-purple-500 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded-lg transition">
-          New Prompts
+        <button onClick={fetchExercise} className="bg-purple-500 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded-lg transition">
+          New Exercise
         </button>
       </div>
     </div>

@@ -1,4 +1,3 @@
-
 import React, { useState, useEffect, useCallback } from 'react';
 import { generateSpeakingQuestions, evaluateSpeakingAnswer } from '../services/geminiService';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
@@ -7,9 +6,10 @@ import { MicIcon } from './Icons';
 
 interface SpeakingActivityProps {
   onComplete: () => void;
+  addScore: (points: number) => void;
 }
 
-const SpeakingActivity: React.FC<SpeakingActivityProps> = ({ onComplete }) => {
+const SpeakingActivity: React.FC<SpeakingActivityProps> = ({ onComplete, addScore }) => {
   const [questions, setQuestions] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isEvaluating, setIsEvaluating] = useState(false);
@@ -45,6 +45,7 @@ const SpeakingActivity: React.FC<SpeakingActivityProps> = ({ onComplete }) => {
     try {
         const result = await evaluateSpeakingAnswer(questions, transcript);
         setFeedback(result);
+        addScore(1); // Give a point for effort
     } catch (err) {
         console.error("Error evaluating answer:", err);
         setFeedback("Sorry, an error occurred during evaluation. Please try again. 😢");
@@ -74,9 +75,9 @@ const SpeakingActivity: React.FC<SpeakingActivityProps> = ({ onComplete }) => {
       <h2 className="text-2xl font-bold text-gray-800 mb-4">Speaking Practice 🎙️</h2>
       <div className="bg-blue-50 p-4 rounded-lg mb-6">
         <h3 className="font-semibold text-blue-800">Answer these questions:</h3>
-        <ul className="list-disc list-inside mt-2 text-blue-700 space-y-1">
-          {questions.map((q, i) => <li key={i}>{q}</li>)}
-        </ul>
+        <ol className="list-decimal list-inside mt-2 text-blue-700 space-y-1">
+          {questions.map((q, i) => <li key={i}>{q.replace(/^\d+\.\s*/, '')}</li>)}
+        </ol>
       </div>
 
       <div className="text-center mb-6">
@@ -93,8 +94,8 @@ const SpeakingActivity: React.FC<SpeakingActivityProps> = ({ onComplete }) => {
       </div>
       
       <div className="mb-6">
-        <label className="font-semibold text-gray-700">Your Answer:</label>
-        <div className="w-full min-h-[100px] p-3 mt-2 bg-gray-100 rounded-lg border border-gray-300">
+        <label htmlFor="transcript-output" className="font-semibold text-gray-700">Your Answer:</label>
+        <div id="transcript-output" className="w-full min-h-[100px] p-3 mt-2 bg-gray-100 rounded-lg border border-gray-300">
             {transcript || <span className="text-gray-400">Your recorded answer will appear here...</span>}
         </div>
       </div>

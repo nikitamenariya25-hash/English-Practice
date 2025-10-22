@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
-import { VocabularyWord, ListeningQuiz, ReadingPassage, GrammarLesson, TrialTest, TestQuestionType } from '../types';
+import { VocabularyWord, ListeningQuiz, ReadingPassage, GrammarLesson, TrialTest, TestQuestionType, WritingExercise, VocabularyQuiz, ActivityType } from '../types';
 
 if (!process.env.API_KEY) {
   throw new Error("API_KEY environment variable not set");
@@ -8,10 +8,12 @@ if (!process.env.API_KEY) {
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 const model = 'gemini-2.5-flash';
 
-export const generateVocabularyWord = async (): Promise<VocabularyWord> => {
+export const generateVocabularyWord = async (avoidWords: string[] = []): Promise<VocabularyWord> => {
+  const prompt = `Generate one new English word for a language learner. Avoid these words if possible: ${avoidWords.join(', ')}. Provide its English meaning, Hindi meaning, an example sentence in both English and its Hindi translation, and a list of 2-3 synonyms. Ensure the word is moderately common.`;
+  
   const response = await ai.models.generateContent({
     model,
-    contents: "Generate one new English word for a language learner. Provide its English meaning, Hindi meaning, an example sentence, a synonym, and an antonym. Ensure the word is moderately common.",
+    contents: prompt,
     config: {
       responseMimeType: "application/json",
       responseSchema: {
@@ -20,11 +22,17 @@ export const generateVocabularyWord = async (): Promise<VocabularyWord> => {
           word: { type: Type.STRING },
           englishMeaning: { type: Type.STRING },
           hindiMeaning: { type: Type.STRING },
-          example: { type: Type.STRING },
-          synonym: { type: Type.STRING },
-          antonym: { type: Type.STRING },
+          example: {
+            type: Type.OBJECT,
+            properties: {
+              en: { type: Type.STRING },
+              hi: { type: Type.STRING }
+            },
+            required: ["en", "hi"]
+          },
+          synonyms: { type: Type.ARRAY, items: { type: Type.STRING } },
         },
-        required: ["word", "englishMeaning", "hindiMeaning", "example", "synonym", "antonym"],
+        required: ["word", "englishMeaning", "hindiMeaning", "example", "synonyms"],
       },
     },
   });
@@ -32,6 +40,33 @@ export const generateVocabularyWord = async (): Promise<VocabularyWord> => {
   const parsed = JSON.parse(response.text);
   return parsed as VocabularyWord;
 };
+
+export const evaluateSentenceWithWord = async (word: string, sentence: string): Promise<string> => {
+    const prompt = `An English learner was asked to create a sentence using the word "${word}".\nTheir sentence is: "${sentence}"\n\nPlease evaluate if the word is used correctly. Provide simple, constructive feedback. If the sentence is good, praise them. If it's incorrect, gently correct it. Keep the tone friendly and supportive.`;
+    const response = await ai.models.generateContent({ model, contents: prompt });
+    return response.text;
+};
+
+export const generateVocabularyQuiz = async (): Promise<VocabularyQuiz> => {
+    const response = await ai.models.generateContent({
+        model,
+        contents: "Generate a common Hindi word (written in Roman script, e.g., 'Namaste'), its English translation, and a simple example sentence in English using the translated word. This is for a Hindi-to-English vocabulary quiz.",
+        config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                    hindiWord: { type: Type.STRING, description: "The Hindi word in Roman script." },
+                    englishWord: { type: Type.STRING, description: "The correct English translation." },
+                    englishExample: { type: Type.STRING, description: "An example sentence using the English word." }
+                },
+                required: ["hindiWord", "englishWord", "englishExample"]
+            }
+        }
+    });
+    return JSON.parse(response.text) as VocabularyQuiz;
+};
+
 
 export const generateListeningQuiz = async (): Promise<ListeningQuiz> => {
     const response = await ai.models.generateContent({
@@ -60,7 +95,7 @@ export const generateListeningQuiz = async (): Promise<ListeningQuiz> => {
 export const generateSpeakingQuestions = async (): Promise<string[]> => {
     const response = await ai.models.generateContent({
         model,
-        contents: "Generate 3 simple, point-based questions to ask an English learner to practice speaking. For example: '1. What is your name?'.",
+        contents: "Generate 3 simple questions as a numbered list to ask an English learner to practice speaking. For example: '1. What is your name?'.",
         config: {
             responseMimeType: "application/json",
             responseSchema: {
@@ -69,7 +104,7 @@ export const generateSpeakingQuestions = async (): Promise<string[]> => {
                     questions: {
                         type: Type.ARRAY,
                         items: { type: Type.STRING },
-                        description: "An array of 3 questions."
+                        description: "An array of 3 questions in a numbered list."
                     }
                 },
                 required: ["questions"]
@@ -86,27 +121,48 @@ export const evaluateSpeakingAnswer = async (questions: string[], userAnswer: st
     return response.text;
 };
 
-export const generateWritingPrompts = async (): Promise<string[]> => {
-    const response = await ai.models.generateContent({
-        model,
-        contents: "Generate 3 simple, point-based writing prompts for an English learner. Each prompt should ask them to write one sentence. For example: '1. Write one line about your favorite food.'.",
-        config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                    prompts: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                        description: "An array of 3 writing prompts."
-                    }
-                },
-                required: ["prompts"]
+export const generateWritingExercise = async (): Promise<WritingExercise> => {
+    if (Math.random() > 0.5) {
+        // Generate English prompts
+        const response = await ai.models.generateContent({
+            model,
+            contents: "Generate 3 simple writing prompts as a numbered list for an English learner. Each prompt should ask them to write one sentence about a daily routine topic. For example: '1. Write one line about what you eat for breakfast.'.",
+            config: {
+                responseMimeType: "application/json",
+                responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                        prompts: {
+                            type: Type.ARRAY,
+                            items: { type: Type.STRING },
+                            description: "An array of 3 writing prompts."
+                        }
+                    },
+                    required: ["prompts"]
+                }
             }
-        }
-    });
-    const parsed = JSON.parse(response.text);
-    return parsed.prompts;
+        });
+        const parsed = JSON.parse(response.text);
+        return { type: 'prompts', prompts: parsed.prompts };
+    } else {
+        // Generate Hindi paragraph for translation
+        const response = await ai.models.generateContent({
+            model,
+            contents: "Write a short Hindi paragraph (5-6 lines) about a daily routine topic, written in Devanagari script. This is for an English learner to translate into English.",
+            config: {
+                 responseMimeType: "application/json",
+                 responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                        paragraph_hi: { type: Type.STRING, description: "A 5-6 line Hindi paragraph in Devanagari script." }
+                    },
+                    required: ["paragraph_hi"]
+                 }
+            }
+        });
+        const parsed = JSON.parse(response.text);
+        return { type: 'translation', paragraph_hi: parsed.paragraph_hi, topic: 'Daily Routine' };
+    }
 };
 
 export const evaluateWriting = async (prompts: string[], userAnswer: string): Promise<string> => {
@@ -115,23 +171,57 @@ export const evaluateWriting = async (prompts: string[], userAnswer: string): Pr
     return response.text;
 };
 
+export const evaluateTranslation = async (hindiParagraph: string, englishTranslation: string): Promise<string> => {
+    const prompt = `An English learner was asked to translate the following Hindi paragraph:\n"${hindiParagraph}"\n\nTheir English translation is:\n"${englishTranslation}"\n\nPlease evaluate the translation. Check for grammatical accuracy and how well it captures the original meaning. Provide constructive feedback and corrections in a friendly, supportive tone.`;
+    const response = await ai.models.generateContent({ model, contents: prompt });
+    return response.text;
+};
+
+
 export const generateGrammarLesson = async (topic: string): Promise<GrammarLesson> => {
     const response = await ai.models.generateContent({
         model,
-        contents: `Create a simple grammar lesson for an English learner on the topic: "${topic}". Explain it in simple words with one clear example. Then, create one practice question (either fill-in-the-blank or multiple-choice with 3 options). Provide the correct answer and an explanation for when the user gets it wrong.`,
+        contents: `Create a detailed but simple grammar lesson for an English learner on the topic: "${topic}".
+        1.  Provide a clear explanation in both simple English and Hindi (using Roman script, e.g., 'Kaise ho?').
+        2.  List the key rules for usage in both English and Hindi.
+        3.  Give 2-3 clear example sentences, each with an English version and its Hindi translation.
+        4.  Create 2 practice exercises: one fill-in-the-blank and one where the user translates a Hindi sentence to English. For each, provide the question and the correct answer.`,
         config: {
             responseMimeType: "application/json",
             responseSchema: {
                 type: Type.OBJECT,
                 properties: {
-                    explanation: { type: Type.STRING, description: "Simple explanation of the grammar topic." },
-                    question: { type: Type.STRING, description: "The practice question." },
-                    questionType: { type: Type.STRING, description: "'fill-in-the-blank' or 'multiple-choice'." },
-                    options: { type: Type.ARRAY, items: { type: Type.STRING }, description: "Array of 3 options if multiple-choice." },
-                    correctAnswer: { type: Type.STRING },
-                    explanationOnWrong: { type: Type.STRING, description: "Explanation to show if the user's answer is wrong." },
+                    topic: { type: Type.STRING },
+                    explanation_en: { type: Type.STRING },
+                    explanation_hi: { type: Type.STRING },
+                    rules_en: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    rules_hi: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    examples: {
+                        type: Type.ARRAY,
+                        items: {
+                            type: Type.OBJECT,
+                            properties: {
+                                en: { type: Type.STRING },
+                                hi: { type: Type.STRING }
+                            },
+                             required: ["en", "hi"]
+                        }
+                    },
+                    exercises: {
+                        type: Type.ARRAY,
+                        items: {
+                            type: Type.OBJECT,
+                            properties: {
+                                type: { type: Type.STRING, enum: ['fill-in-the-blank', 'translate-hi-en'] },
+                                question: { type: Type.STRING },
+                                correctAnswer: { type: Type.STRING },
+                                explanationOnWrong: { type: Type.STRING, description: "Optional explanation if the user is wrong."}
+                            },
+                             required: ["type", "question", "correctAnswer"]
+                        }
+                    }
                 },
-                required: ["explanation", "question", "questionType", "correctAnswer", "explanationOnWrong"],
+                required: ["topic", "explanation_en", "explanation_hi", "rules_en", "rules_hi", "examples", "exercises"],
             }
         }
     });
@@ -169,31 +259,31 @@ export const generateReadingPassage = async (): Promise<ReadingPassage> => {
     return JSON.parse(response.text) as ReadingPassage;
 };
 
-export const generateTrialTest = async (): Promise<TrialTest> => {
+const testQuestionSchema = {
+    type: Type.OBJECT,
+    properties: {
+        type: { type: Type.STRING, enum: [TestQuestionType.Grammar, TestQuestionType.Reading, TestQuestionType.Vocabulary, TestQuestionType.Writing] },
+        question: { type: Type.STRING },
+        passage: { type: Type.STRING },
+        options: { type: Type.ARRAY, items: { type: Type.STRING } },
+        correctAnswer: { type: Type.STRING },
+        explanation: { type: Type.STRING, description: "Explanation for why the correct answer is right." },
+        points: { type: Type.INTEGER },
+    },
+    required: ["type", "question", "points"]
+};
+
+export const generateDailyTest = async (): Promise<TrialTest> => {
     const response = await ai.models.generateContent({
         model,
-        contents: "Generate a short 1-day trial English test for a learner. The test should be titled '1-Day English Challenge'. It must contain exactly 4 questions: 1 multiple-choice grammar question (worth 5 points), 1 multiple-choice vocabulary question (worth 5 points), 1 reading comprehension question with a short passage and one multiple-choice question (worth 5 points), and 1 writing prompt (worth 10 points). The total score must be 25 points.",
+        contents: "Generate a short daily English test for a learner. The test should be titled 'Daily English Challenge'. It must contain exactly 4 questions: 1 multiple-choice grammar (5 points), 1 multiple-choice vocabulary (5 points), 1 reading comprehension with a short passage and one multiple-choice question (5 points), and 1 writing prompt (10 points). Total score must be 25 points. For all multiple-choice questions, provide a brief explanation for the correct answer.",
         config: {
             responseMimeType: "application/json",
             responseSchema: {
                 type: Type.OBJECT,
                 properties: {
                     title: { type: Type.STRING },
-                    questions: {
-                        type: Type.ARRAY,
-                        items: {
-                            type: Type.OBJECT,
-                            properties: {
-                                type: { type: Type.STRING, enum: [TestQuestionType.Grammar, TestQuestionType.Reading, TestQuestionType.Vocabulary, TestQuestionType.Writing] },
-                                question: { type: Type.STRING },
-                                passage: { type: Type.STRING },
-                                options: { type: Type.ARRAY, items: { type: Type.STRING } },
-                                correctAnswer: { type: Type.STRING },
-                                points: { type: Type.INTEGER },
-                            },
-                            required: ["type", "question", "points"]
-                        }
-                    }
+                    questions: { type: Type.ARRAY, items: testQuestionSchema }
                 },
                 required: ["title", "questions"]
             }
@@ -201,6 +291,45 @@ export const generateTrialTest = async (): Promise<TrialTest> => {
     });
     return JSON.parse(response.text) as TrialTest;
 };
+
+export const generateWeeklyTest = async (): Promise<TrialTest> => {
+    const response = await ai.models.generateContent({
+        model,
+        contents: "Generate a 'Weekly English Test'. It must contain exactly 8 questions: 2 multiple-choice grammar, 2 multiple-choice vocabulary, 2 reading comprehension questions with passages, and 2 writing prompts. Distribute 50 total points among the questions. For all multiple-choice questions, provide a brief explanation for the correct answer.",
+        config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                    title: { type: Type.STRING },
+                    questions: { type: Type.ARRAY, items: testQuestionSchema }
+                },
+                required: ["title", "questions"]
+            }
+        }
+    });
+    return JSON.parse(response.text) as TrialTest;
+};
+
+export const generateMonthlyTest = async (): Promise<TrialTest> => {
+    const response = await ai.models.generateContent({
+        model,
+        contents: "Generate a comprehensive 'Monthly English Assessment'. It must contain exactly 15 questions covering grammar, vocabulary, reading, and writing. Distribute 100 total points among the questions. For all multiple-choice questions, provide a brief explanation for the correct answer.",
+        config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                    title: { type: Type.STRING },
+                    questions: { type: Type.ARRAY, items: testQuestionSchema }
+                },
+                required: ["title", "questions"]
+            }
+        }
+    });
+    return JSON.parse(response.text) as TrialTest;
+};
+
 
 export const evaluateWritingForTest = async (prompt: string, answer: string): Promise<{ score: number, feedback: string }> => {
     const response = await ai.models.generateContent({
@@ -219,4 +348,31 @@ export const evaluateWritingForTest = async (prompt: string, answer: string): Pr
         }
     });
     return JSON.parse(response.text);
+};
+
+export const getChatbotResponse = async (userInput: string, context: ActivityType): Promise<string> => {
+    let prompt = `You are a friendly and helpful English learning assistant integrated into an app.
+    The user is currently in the "${context.replace(/_/g, ' ')}" section of the app.
+    Based on this context, answer the user's question.
+    
+    If the user's input seems to be a single word, especially in the Vocabulary context, treat it as a dictionary lookup. Provide:
+    1.  A simple English meaning.
+    2.  An example sentence.
+    3.  A few synonyms.
+    
+    For all other questions, provide a clear, concise, and encouraging answer.
+    
+    User's question: "${userInput}"`;
+
+    // A special case for the Main Menu context to avoid confusion.
+    if (context === ActivityType.MainMenu) {
+        prompt = `You are a friendly and helpful English learning assistant integrated into an app.
+        The user is currently on the main menu.
+        Answer the user's general question about learning English or about the app's features.
+        
+        User's question: "${userInput}"`;
+    }
+
+    const response = await ai.models.generateContent({ model, contents: prompt });
+    return response.text;
 };
